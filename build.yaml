@@ -13,23 +13,23 @@
 #
 ---
 include:
-  - board: nice_nano
+  - board: nice_nano_v2
     shield: lotus58_left
     artifact-name: lotus58_left
     cmake-args: -DCONFIG_ZMK_SPLIT=y -DCONFIG_ZMK_SPLIT_ROLE_CENTRAL=n
 
-  - board: nice_nano
+  - board: nice_nano_v2
     shield: lotus58_right
     artifact-name: lotus58_right
     cmake-args: -DCONFIG_ZMK_SPLIT=y -DCONFIG_ZMK_SPLIT_ROLE_CENTRAL=n
 
-  - board: nice_nano
+  - board: nice_nano_v2
     # shield: sofle_dongle nice_view_adapter nice_view azoteq_adapter_left
     shield: lotus58_dongle dongle_display
     snippet: studio-rpc-usb-uart
     artifact-name: lotus58_dongle
     cmake-args: -DCONFIG_ZMK_STUDIO=y -DCONFIG_ZMK_STUDIO_LOCKING=n
 
-  - board: nice_nano
+  - board: nice_nano_v2
     shield: settings_reset
     

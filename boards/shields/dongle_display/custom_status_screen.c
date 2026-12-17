@@ -27,14 +27,12 @@ LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 struct battery_state {
 	uint8_t source;
 	uint8_t level;
-	bool charging;
+	bool valid;
 };
 
 struct battery_history {
-	uint8_t last_reported_level;
-	uint8_t displayed_level;
-	bool initialized;
-	bool charging;
+	uint8_t last_valid_level;
+	bool valid;
 };
 
 struct battery_widget {
@@ -71,24 +69,8 @@ ZMK_DISPLAY_WIDGET_LISTENER(widget_output_status, struct output_state,
 			    output_status_update_cb, output_status_get_state)
 ZMK_SUBSCRIPTION(widget_output_status, zmk_endpoint_changed);
 
-static void draw_battery_icon(lv_obj_t *canvas, uint8_t level, bool charging) {
+static void draw_battery_icon(lv_obj_t *canvas, uint8_t level) {
 	lv_canvas_fill_bg(canvas, lv_color_black(), LV_OPA_COVER);
-
-	if (charging) {
-		/* A compact 5x8 lightning bolt, drawn in white on the black canvas. */
-		static const uint8_t bolt_rows[8] = {
-			0b00100, 0b01100, 0b01000, 0b11000,
-			0b11100, 0b00100, 0b01100, 0b01000,
-		};
-		for (uint8_t y = 0; y < 8; y++) {
-			for (uint8_t x = 0; x < 5; x++) {
-				if (bolt_rows[y] & BIT(4 - x)) {
-					lv_canvas_set_px(canvas, x, y, lv_color_white());
-				}
-			}
-		}
-		return;
-	}
 
 	/* Battery outline and a fill level, matching the original 5x8 indicator. */
 	lv_canvas_set_px(canvas, 0, 0, lv_color_white());
@@ -122,9 +104,16 @@ static void set_battery_row(struct battery_state state) {
 		return;
 	}
 
-	lv_label_set_text_fmt(battery_labels[state.source], "%c:%3u%%",
-			      state.source == 0 ? 'L' : 'R', state.level);
-	draw_battery_icon(battery_icons[state.source], state.level, state.charging);
+	if (state.valid) {
+		lv_label_set_text_fmt(battery_labels[state.source], "%c:%3u%%",
+				      state.source == 0 ? 'L' : 'R', state.level);
+		lv_obj_clear_flag(battery_icons[state.source], LV_OBJ_FLAG_HIDDEN);
+		draw_battery_icon(battery_icons[state.source], state.level);
+	} else {
+		lv_label_set_text_fmt(battery_labels[state.source], "%c: --%%",
+				      state.source == 0 ? 'L' : 'R');
+		lv_obj_add_flag(battery_icons[state.source], LV_OBJ_FLAG_HIDDEN);
+	}
 }
 
 static void battery_status_update_cb(struct battery_state state) {
@@ -135,38 +124,27 @@ static void battery_status_update_cb(struct battery_state state) {
 }
 
 static struct battery_state battery_status_get_state(const zmk_event_t *eh) {
+	if (eh == NULL) {
+		return (struct battery_state){ .source = ZMK_SPLIT_BLE_PERIPHERAL_COUNT };
+	}
 	const struct zmk_peripheral_battery_state_changed *event =
 		as_zmk_peripheral_battery_state_changed(eh);
 	if (event == NULL || event->source >= ZMK_SPLIT_BLE_PERIPHERAL_COUNT) {
 		return (struct battery_state){ .source = ZMK_SPLIT_BLE_PERIPHERAL_COUNT };
 	}
 
-	struct battery_history *history = &battery_histories[event->source];
 	uint8_t reported = MIN(event->state_of_charge, 100);
+	struct battery_history *history = &battery_histories[event->source];
 
-	if (!history->initialized) {
-		history->initialized = true;
-		history->last_reported_level = reported;
-		history->displayed_level = reported;
-		/* At boot, 100% is the only signal available if USB was already plugged in. */
-		history->charging = (reported == 100);
-	} else if (reported == 100 && history->last_reported_level < 100) {
-		/* USB power makes this board's voltage reading jump to 100%. Keep the */
-		/* last battery value while that USB-powered reading is present. */
-		history->charging = true;
-	} else if (history->charging && reported < 100) {
-		/* Unplugging returns the ADC reading to the battery voltage. */
-		history->charging = false;
-		history->displayed_level = reported;
-	} else if (!history->charging) {
-		history->displayed_level = reported;
+	if (reported < 100) {
+		history->last_valid_level = reported;
+		history->valid = true;
 	}
 
-	history->last_reported_level = reported;
 	return (struct battery_state){
 		.source = event->source,
-		.level = history->displayed_level,
-		.charging = history->charging,
+		.level = reported == 100 && history->valid ? history->last_valid_level : reported,
+		.valid = reported < 100 || history->valid,
 	};
 }
 
@@ -193,7 +171,7 @@ static int zmk_widget_dongle_battery_status_init(struct battery_widget *widget, 
 		lv_canvas_set_buffer(icon, battery_icon_buffers[i], 5, 8, LV_IMG_CF_TRUE_COLOR);
 		lv_obj_align(icon, LV_ALIGN_TOP_LEFT, 102, i * 12);
 		battery_icons[i] = icon;
-		draw_battery_icon(icon, 0, false);
+		lv_obj_add_flag(icon, LV_OBJ_FLAG_HIDDEN);
 	}
 
 	sys_slist_append(&widgets, &widget->node);
